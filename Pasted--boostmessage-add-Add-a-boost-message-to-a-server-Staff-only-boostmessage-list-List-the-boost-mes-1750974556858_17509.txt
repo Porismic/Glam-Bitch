@@ -1,0 +1,104 @@
+/boostmessage add
+Add a boost message to a server.(Staff only)
+/boostmessage list
+List the boost message in a server.(Staff only)
+/boostmessage delete
+Delete a boost message in a server.(Staff only)
+/boostmessage test
+Test a boost message in a server.(Staff only)
+/stickymessage add
+Add a sticky message to the server. (Staff only)
+/stickymessage delete
+Delete a sticky message from the server.(Staff only)
+/stickymessage list
+List the sticky messages in the server.(Staff only)
+Invites(7)
+/invites leaderboard
+Show top 100 inviters.(Staff only)
+/invitetracker set
+Set the invite tracking channel. (Staff only)
+/invitetracker remove
+Remove the invite tracking channel.(Staff only)
+/stats joins
+View join stats.(Staff only)
+/stats leaves
+View leave stats.(Staff only)
+/stats graph
+View server join/leave stats on a graph.(Staff only)
+/emoji steal-bulk
+Mass clone emojis from other guilds. (Staff only)
+Moderation(10) (Staff only)
+/guillotine 
+Remove all roles from a user and trap them in a specified channel (Staff only)
+/ban
+Ban a user from the guild.(Staff only)
+/unban
+Unban a user from the guild.(Staff only)
+/kick
+Kick a user from the guild.(Staff only)
+/warn
+Warn a user.(Staff only)
+/timeout
+Timeout a user.(Staff only)
+/untimeout
+Remove a timeout from a user.(Staff only)
+/history
+View a user's punishment history.(Staff only)
+/history remove
+Remove an entry from a user's history.(Staff only)
+/role add
+Add a role to a user.(Staff only)
+/role remove
+Remove a role from a user.(Staff only)
+
+Fun
+/8ball
+Ask the magic 8 ball a question and receive a random answer. 
+/choose
+Let the bot choose between multiple options you provide.
+/color
+Generate and display a random color.
+/explode
+Test your chances.
+/flip
+Flip a coin and get heads or tails.
+/randomnumber
+Generate a random number between two values.
+/roll
+Roll a random dice.
+
+Birthday Commands:
+/birthday {user}
+Check your birthday or others' birthdays.
+/Birthday set
+Set your birthday (mm/dd/year)
+/birthday unset
+Remove your birthday.
+/birthday next
+See upcoming birthdays (within 1 week)
+/birthdaychannel (staff only; sets where birthday messages go) 
+/birthdaymessage (staff only; choose a preset birthday message that mentions the user celebrating a birthday)
+
+Marriage & Family commands:
+/marry
+Marry someone (they must click a button to accept)
+/divorce
+Divorce someone.
+/makeparent
+Assign a parent to someone. 
+/adopt (they must click a button to accept)
+Adopt another person as a child.
+/relationship
+See the relationship between two people.
+/Partner
+Shows who you are married to.
+/Children
+Lists your children.
+/Siblings
+Lists your siblings.
+/Tree
+Gets the family tree of a user.
+/bloodline
+Gets the entire bloodline of a user.
+/runaway
+Run away from home and remove your parents
