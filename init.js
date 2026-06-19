@@ -1,8 +1,8 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
-const logger = require('../utils/logger');
+const logger = require('./utils/logger');
 
-const dbPath = path.join(__dirname, '..', 'bot.db');
+const dbPath = path.join(__dirname, 'bot.db');
 let db;
 
 // Initialize database connection

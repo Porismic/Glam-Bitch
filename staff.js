@@ -1,7 +1,11 @@
 const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits } = require('discord.js');
-const { isStaff } = require('../utils/permissions');
-const { getDatabase } = require('../database/init');
-const logger = require('../utils/logger');
+const { isStaff } = require('./permissions');
+const { dbGet, dbAll, dbRun } = require('./utils/dbUtils');
+const { replyError, withErrorHandling } = require('./utils/commandUtils');
+const { successEmbed, errorEmbed, infoEmbed } = require('./utils/embedUtils');
+const logger = require('./utils/logger');
+
+const VALID_PERMISSIONS = ['ban', 'kick', 'warn', 'clear', 'config', 'autoresponder', 'welcome'];
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -52,213 +56,138 @@ module.exports = {
                         .setDescription('User to check permissions for')
                         .setRequired(true))),
 
-    async execute(interaction) {
-        try {
-            // Check if user has administrator permission or is already staff
-            const hasAdminPerm = interaction.member.permissions.has(PermissionFlagsBits.Administrator);
-            const isCurrentlyStaff = await isStaff(interaction.member);
+    execute: withErrorHandling('staff', async (interaction) => {
+        const hasAdminPerm = interaction.member.permissions.has(PermissionFlagsBits.Administrator);
+        const isCurrentlyStaff = await isStaff(interaction.member);
 
-            if (!hasAdminPerm && !isCurrentlyStaff) {
-                return await interaction.reply({ 
-                    content: '❌ You do not have permission to manage staff roles.', 
-                    ephemeral: true 
-                });
-            }
-
-            const subcommand = interaction.options.getSubcommand();
-
-            switch (subcommand) {
-                case 'add':
-                    await handleAdd(interaction, hasAdminPerm);
-                    break;
-                case 'remove':
-                    await handleRemove(interaction, hasAdminPerm);
-                    break;
-                case 'list':
-                    await handleList(interaction);
-                    break;
-                case 'permissions':
-                    await handlePermissions(interaction, hasAdminPerm);
-                    break;
-                case 'check':
-                    await handleCheck(interaction);
-                    break;
-                default:
-                    await interaction.reply({ 
-                        content: '❌ Unknown staff command.', 
-                        ephemeral: true 
-                    });
-            }
-        } catch (error) {
-            logger.error('Error in staff command:', error);
-            await interaction.reply({ 
-                content: '❌ An error occurred while managing staff roles.', 
-                ephemeral: true 
-            });
+        if (!hasAdminPerm && !isCurrentlyStaff) {
+            return await replyError(interaction, '❌ You do not have permission to manage staff roles.');
         }
-    }
+
+        const subcommand = interaction.options.getSubcommand();
+
+        switch (subcommand) {
+            case 'add':
+                await handleAdd(interaction, hasAdminPerm);
+                break;
+            case 'remove':
+                await handleRemove(interaction, hasAdminPerm);
+                break;
+            case 'list':
+                await handleList(interaction);
+                break;
+            case 'permissions':
+                await handlePermissions(interaction, hasAdminPerm);
+                break;
+            case 'check':
+                await handleCheck(interaction);
+                break;
+            default:
+                await replyError(interaction, '❌ Unknown staff command.');
+        }
+    })
 };
+
+function parseAndValidatePermissions(permissionsString) {
+    const permissions = permissionsString.split(',').map(p => p.trim().toLowerCase());
+    const invalidPerms = permissions.filter(p => !VALID_PERMISSIONS.includes(p));
+    return { permissions, invalidPerms };
+}
 
 async function handleAdd(interaction, hasAdminPerm) {
     if (!hasAdminPerm) {
-        return await interaction.reply({ 
-            content: '❌ Only administrators can add staff roles.', 
-            ephemeral: true 
-        });
+        return await replyError(interaction, '❌ Only administrators can add staff roles.');
     }
 
     const role = interaction.options.getRole('role');
     const permissionsString = interaction.options.getString('permissions') || 'warn,clear';
-    const db = getDatabase();
 
     try {
-        // Validate permissions
-        const validPermissions = ['ban', 'kick', 'warn', 'clear', 'config', 'autoresponder', 'welcome'];
-        const permissions = permissionsString.split(',').map(p => p.trim().toLowerCase());
-        const invalidPerms = permissions.filter(p => !validPermissions.includes(p));
+        const { permissions, invalidPerms } = parseAndValidatePermissions(permissionsString);
 
         if (invalidPerms.length > 0) {
-            return await interaction.reply({ 
-                content: `❌ Invalid permissions: ${invalidPerms.join(', ')}\nValid permissions: ${validPermissions.join(', ')}`, 
-                ephemeral: true 
-            });
+            return await replyError(interaction, `❌ Invalid permissions: ${invalidPerms.join(', ')}\nValid permissions: ${VALID_PERMISSIONS.join(', ')}`);
         }
 
-        // Check if role already exists
-        const existing = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT id FROM staff_roles WHERE guild_id = ? AND role_id = ?
-            `, [interaction.guild.id, role.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+        const existing = await dbGet(`
+            SELECT id FROM staff_roles WHERE guild_id = ? AND role_id = ?
+        `, [interaction.guild.id, role.id]);
 
         if (existing) {
-            return await interaction.reply({ 
-                content: '❌ This role is already configured as a staff role.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ This role is already configured as a staff role.');
         }
 
-        await new Promise((resolve, reject) => {
-            db.run(`
-                INSERT INTO staff_roles (guild_id, role_id, role_name, permissions)
-                VALUES (?, ?, ?, ?)
-            `, [interaction.guild.id, role.id, role.name, JSON.stringify(permissions)], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            INSERT INTO staff_roles (guild_id, role_id, role_name, permissions)
+            VALUES (?, ?, ?, ?)
+        `, [interaction.guild.id, role.id, role.name, JSON.stringify(permissions)]);
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('Staff Role Added')
+        const embed = successEmbed('Staff Role Added')
             .addFields(
                 { name: 'Role', value: `${role}`, inline: true },
                 { name: 'Permissions', value: permissions.join(', '), inline: true }
-            )
-            .setTimestamp();
+            );
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`Staff role added: ${role.name} by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error adding staff role:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to add staff role.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to add staff role.');
     }
 }
 
 async function handleRemove(interaction, hasAdminPerm) {
     if (!hasAdminPerm) {
-        return await interaction.reply({ 
-            content: '❌ Only administrators can remove staff roles.', 
-            ephemeral: true 
-        });
+        return await replyError(interaction, '❌ Only administrators can remove staff roles.');
     }
 
     const role = interaction.options.getRole('role');
-    const db = getDatabase();
 
     try {
-        const staffRole = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT * FROM staff_roles WHERE guild_id = ? AND role_id = ?
-            `, [interaction.guild.id, role.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+        const staffRole = await dbGet(`
+            SELECT * FROM staff_roles WHERE guild_id = ? AND role_id = ?
+        `, [interaction.guild.id, role.id]);
 
         if (!staffRole) {
-            return await interaction.reply({ 
-                content: '❌ This role is not configured as a staff role.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ This role is not configured as a staff role.');
         }
 
-        await new Promise((resolve, reject) => {
-            db.run(`
-                DELETE FROM staff_roles WHERE guild_id = ? AND role_id = ?
-            `, [interaction.guild.id, role.id], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            DELETE FROM staff_roles WHERE guild_id = ? AND role_id = ?
+        `, [interaction.guild.id, role.id]);
 
-        const embed = new EmbedBuilder()
-            .setColor('#ff0000')
-            .setTitle('Staff Role Removed')
+        const embed = errorEmbed('Staff Role Removed')
             .addFields(
                 { name: 'Role', value: `${role}`, inline: true },
                 { name: 'Previous Permissions', value: JSON.parse(staffRole.permissions).join(', '), inline: true }
-            )
-            .setTimestamp();
+            );
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`Staff role removed: ${role.name} by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error removing staff role:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to remove staff role.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to remove staff role.');
     }
 }
 
 async function handleList(interaction) {
-    const db = getDatabase();
-
     try {
-        const staffRoles = await new Promise((resolve, reject) => {
-            db.all(`
-                SELECT * FROM staff_roles WHERE guild_id = ? ORDER BY role_name ASC
-            `, [interaction.guild.id], (err, rows) => {
-                if (err) reject(err);
-                else resolve(rows || []);
-            });
-        });
+        const staffRoles = await dbAll(`
+            SELECT * FROM staff_roles WHERE guild_id = ? ORDER BY role_name ASC
+        `, [interaction.guild.id]);
 
         if (staffRoles.length === 0) {
-            return await interaction.reply({ 
-                content: '📝 No staff roles configured for this server.', 
-                ephemeral: true 
-            });
+            return await interaction.reply({ content: '📝 No staff roles configured for this server.', ephemeral: true });
         }
 
-        const embed = new EmbedBuilder()
-            .setColor('#0099ff')
-            .setTitle(`Staff Roles - ${interaction.guild.name}`)
-            .setDescription(`Total: ${staffRoles.length} staff roles`)
-            .setTimestamp();
+        const embed = infoEmbed(`Staff Roles - ${interaction.guild.name}`)
+            .setDescription(`Total: ${staffRoles.length} staff roles`);
 
         staffRoles.forEach(staffRole => {
             const role = interaction.guild.roles.cache.get(staffRole.role_id);
             const roleName = role ? role.name : `Deleted Role (${staffRole.role_name})`;
             const permissions = JSON.parse(staffRole.permissions);
-            
+
             embed.addFields({
                 name: `${role ? role : '❌'} ${roleName}`,
                 value: `**Permissions:** ${permissions.join(', ')}\n**ID:** ${staffRole.role_id}`,
@@ -269,131 +198,87 @@ async function handleList(interaction) {
         await interaction.reply({ embeds: [embed] });
     } catch (error) {
         logger.error('Error listing staff roles:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to list staff roles.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to list staff roles.');
     }
 }
 
 async function handlePermissions(interaction, hasAdminPerm) {
     if (!hasAdminPerm) {
-        return await interaction.reply({ 
-            content: '❌ Only administrators can update staff permissions.', 
-            ephemeral: true 
-        });
+        return await replyError(interaction, '❌ Only administrators can update staff permissions.');
     }
 
     const role = interaction.options.getRole('role');
     const permissionsString = interaction.options.getString('permissions');
-    const db = getDatabase();
 
     try {
-        // Validate permissions
-        const validPermissions = ['ban', 'kick', 'warn', 'clear', 'config', 'autoresponder', 'welcome'];
-        const permissions = permissionsString.split(',').map(p => p.trim().toLowerCase());
-        const invalidPerms = permissions.filter(p => !validPermissions.includes(p));
+        const { permissions, invalidPerms } = parseAndValidatePermissions(permissionsString);
 
         if (invalidPerms.length > 0) {
-            return await interaction.reply({ 
-                content: `❌ Invalid permissions: ${invalidPerms.join(', ')}\nValid permissions: ${validPermissions.join(', ')}`, 
-                ephemeral: true 
-            });
+            return await replyError(interaction, `❌ Invalid permissions: ${invalidPerms.join(', ')}\nValid permissions: ${VALID_PERMISSIONS.join(', ')}`);
         }
 
-        const staffRole = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT * FROM staff_roles WHERE guild_id = ? AND role_id = ?
-            `, [interaction.guild.id, role.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+        const staffRole = await dbGet(`
+            SELECT * FROM staff_roles WHERE guild_id = ? AND role_id = ?
+        `, [interaction.guild.id, role.id]);
 
         if (!staffRole) {
-            return await interaction.reply({ 
-                content: '❌ This role is not configured as a staff role. Use `/staff add` first.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ This role is not configured as a staff role. Use `/staff add` first.');
         }
 
-        await new Promise((resolve, reject) => {
-            db.run(`
-                UPDATE staff_roles SET permissions = ? WHERE guild_id = ? AND role_id = ?
-            `, [JSON.stringify(permissions), interaction.guild.id, role.id], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            UPDATE staff_roles SET permissions = ? WHERE guild_id = ? AND role_id = ?
+        `, [JSON.stringify(permissions), interaction.guild.id, role.id]);
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('Staff Permissions Updated')
+        const embed = successEmbed('Staff Permissions Updated')
             .addFields(
                 { name: 'Role', value: `${role}`, inline: true },
                 { name: 'Old Permissions', value: JSON.parse(staffRole.permissions).join(', '), inline: false },
                 { name: 'New Permissions', value: permissions.join(', '), inline: false }
-            )
-            .setTimestamp();
+            );
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`Staff permissions updated for ${role.name} by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error updating staff permissions:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to update staff permissions.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to update staff permissions.');
     }
 }
 
 async function handleCheck(interaction) {
     const user = interaction.options.getUser('user');
     const member = interaction.guild.members.cache.get(user.id);
-    const db = getDatabase();
 
     if (!member) {
-        return await interaction.reply({ 
-            content: '❌ User is not in this server.', 
-            ephemeral: true 
-        });
+        return await replyError(interaction, '❌ User is not in this server.');
     }
 
     try {
-        const staffRoles = await new Promise((resolve, reject) => {
-            db.all(`
-                SELECT * FROM staff_roles WHERE guild_id = ?
-            `, [interaction.guild.id], (err, rows) => {
-                if (err) reject(err);
-                else resolve(rows || []);
-            });
-        });
+        const staffRoles = await dbAll(`
+            SELECT * FROM staff_roles WHERE guild_id = ?
+        `, [interaction.guild.id]);
 
-        const userStaffRoles = staffRoles.filter(staffRole => 
+        const userStaffRoles = staffRoles.filter(staffRole =>
             member.roles.cache.has(staffRole.role_id)
         );
 
-        const embed = new EmbedBuilder()
-            .setColor('#0099ff')
-            .setTitle('Staff Permission Check')
+        const embed = infoEmbed('Staff Permission Check')
             .addFields(
                 { name: 'User', value: `${user.tag} (${user.id})`, inline: true },
                 { name: 'Administrator', value: member.permissions.has(PermissionFlagsBits.Administrator) ? 'Yes' : 'No', inline: true }
             )
-            .setThumbnail(user.displayAvatarURL())
-            .setTimestamp();
+            .setThumbnail(user.displayAvatarURL());
 
         if (userStaffRoles.length === 0) {
             embed.addFields({ name: 'Staff Status', value: '❌ Not a staff member', inline: false });
         } else {
             embed.addFields({ name: 'Staff Status', value: '✅ Staff member', inline: false });
-            
+
             const allPermissions = new Set();
             userStaffRoles.forEach(staffRole => {
                 const role = interaction.guild.roles.cache.get(staffRole.role_id);
                 const permissions = JSON.parse(staffRole.permissions);
                 permissions.forEach(perm => allPermissions.add(perm));
-                
+
                 embed.addFields({
                     name: `${role ? role.name : 'Deleted Role'}`,
                     value: permissions.join(', '),
@@ -411,9 +296,6 @@ async function handleCheck(interaction) {
         await interaction.reply({ embeds: [embed] });
     } catch (error) {
         logger.error('Error checking staff permissions:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to check staff permissions.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to check staff permissions.');
     }
 }
