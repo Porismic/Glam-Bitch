@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, CommandInteraction, PermissionFlagsBits, EmbedBuilder, Role, TextChannel } from "discord.js";
 import { SlashCommand } from "../types";
 import { storage } from "../../server/storage";
+import { logger } from "../utils/logger";
 
 const configCommand: SlashCommand = {
   data: new SlashCommandBuilder()
@@ -307,8 +308,13 @@ const configCommand: SlashCommand = {
         }
       }
     } catch (error) {
-      console.error("Error in config command:", error);
-      await interaction.reply({ content: "An error occurred while updating configuration.", ephemeral: true });
+      logger.error("Error in config command:", error);
+      const errorMsg = "An error occurred while updating configuration.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
   }
 };

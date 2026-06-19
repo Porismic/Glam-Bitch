@@ -348,6 +348,7 @@ const createGiveawayCommand: SlashCommand = {
         logger.info(`Giveaway created: ${title} in ${interaction.guild!.name}`);
       } catch (error) {
         logger.error("Error creating giveaway:", error);
+        await interaction.followUp({ content: "⚠️ Giveaway was posted but failed to save to database. It may not end automatically.", ephemeral: true });
       }
     }
 
@@ -418,7 +419,12 @@ const listGiveawaysCommand: SlashCommand = {
 
     } catch (error) {
       logger.error("Error listing giveaways:", error);
-      await interaction.reply({ content: "❌ Error retrieving giveaways.", ephemeral: true });
+      const errorMsg = "❌ Error retrieving giveaways.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
 
     // Record command usage
@@ -471,7 +477,12 @@ const endGiveawayCommand: SlashCommand = {
 
     } catch (error) {
       logger.error("Error ending giveaway:", error);
-      await interaction.reply({ content: "❌ Error ending giveaway.", ephemeral: true });
+      const errorMsg = "❌ Error ending giveaway.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
 
     // Record command usage
@@ -759,11 +770,13 @@ const rerollGiveawayCommand: SlashCommand = {
       await interaction.reply({ content: rerollMessage, ephemeral: true });
 
     } catch (error) {
-      console.error("Error rerolling giveaway:", error);
-      await interaction.reply({
-        content: "An error occurred while rerolling the giveaway.",
-        ephemeral: true
-      });
+      logger.error("Error rerolling giveaway:", error);
+      const errorMsg = "An error occurred while rerolling the giveaway.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
   }
 };

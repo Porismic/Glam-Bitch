@@ -230,10 +230,12 @@ module.exports = {
             }
         } catch (error) {
             logger.error('Error in moderation command:', error);
-            await interaction.reply({ 
-                content: '❌ An error occurred while executing the moderation command.', 
-                ephemeral: true 
-            });
+            const errorMsg = '❌ An error occurred while executing the moderation command.';
+            if (interaction.replied || interaction.deferred) {
+                await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+            } else {
+                await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+            }
         }
     }
 };
@@ -565,8 +567,8 @@ async function handleGuillotine(interaction) {
         // Send DM to user
         try {
             await targetUser.send(`You have been guillotined in **${interaction.guild.name}** and trapped in ${trapChannel}.\n**Reason:** ${reason}`);
-        } catch (error) {
-            // User might have DMs disabled
+        } catch (dmError) {
+            logger.warn(`Could not DM guillotine notice to ${targetUser.tag}:`, dmError.message);
         }
         
         logger.info(`${interaction.user.tag} guillotined ${targetUser.tag} in ${interaction.guild.name}`);
@@ -830,8 +832,8 @@ async function handleUntimeout(interaction) {
         // Send DM to user
         try {
             await targetUser.send(`Your timeout has been removed in **${interaction.guild.name}**.\n**Reason:** ${reason}`);
-        } catch (error) {
-            // User might have DMs disabled
+        } catch (dmError) {
+            logger.warn(`Could not DM timeout removal notice to ${targetUser.tag}:`, dmError.message);
         }
         
         logger.info(`${interaction.user.tag} removed timeout from ${targetUser.tag} in ${interaction.guild.name}`);

@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, CommandInteraction, EmbedBuilder } from "discord.js";
 import { SlashCommand } from "../types";
 import { storage } from "../../server/storage";
+import { logger } from "../utils/logger";
 
 const messagesCommand: SlashCommand = {
   data: new SlashCommandBuilder()
@@ -69,7 +70,7 @@ const messagesCommand: SlashCommand = {
 
       await interaction.reply({ embeds: [embed] });
     } catch (error) {
-      console.error("Error fetching message data:", error);
+      logger.error("Error fetching message data:", error);
       await interaction.reply({ content: "An error occurred while fetching message data.", ephemeral: true });
     }
   }
@@ -136,7 +137,7 @@ const messageLeaderboardCommand: SlashCommand = {
       embed.setDescription(description);
       await interaction.editReply({ embeds: [embed] });
     } catch (error) {
-      console.error("Error fetching message leaderboard:", error);
+      logger.error("Error fetching message leaderboard:", error);
       await interaction.editReply("An error occurred while fetching the leaderboard.");
     }
   }

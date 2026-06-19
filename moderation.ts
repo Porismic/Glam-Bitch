@@ -72,7 +72,12 @@ const kickCommand: SlashCommand = {
 
     } catch (error) {
       logger.error("Error kicking user:", error);
-      await interaction.reply({ content: "❌ Failed to kick the user.", ephemeral: true });
+      const errorMsg = "❌ Failed to kick the user.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
   },
 };
@@ -149,7 +154,12 @@ const banCommand: SlashCommand = {
 
     } catch (error) {
       logger.error("Error banning user:", error);
-      await interaction.reply({ content: "❌ Failed to ban the user.", ephemeral: true });
+      const errorMsg = "❌ Failed to ban the user.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
   },
 };
@@ -207,7 +217,12 @@ const unbanCommand: SlashCommand = {
 
     } catch (error) {
       logger.error("Error unbanning user:", error);
-      await interaction.reply({ content: "❌ Failed to unban the user.", ephemeral: true });
+      const errorMsg = "❌ Failed to unban the user.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
   },
 };
@@ -283,7 +298,12 @@ const muteCommand: SlashCommand = {
 
     } catch (error) {
       logger.error("Error muting user:", error);
-      await interaction.reply({ content: "❌ Failed to mute the user.", ephemeral: true });
+      const errorMsg = "❌ Failed to mute the user.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
   },
 };
@@ -346,7 +366,12 @@ const unmuteCommand: SlashCommand = {
 
     } catch (error) {
       logger.error("Error unmuting user:", error);
-      await interaction.reply({ content: "❌ Failed to unmute the user.", ephemeral: true });
+      const errorMsg = "❌ Failed to unmute the user.";
+      if (interaction.replied || interaction.deferred) {
+        await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+      } else {
+        await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+      }
     }
   },
 };

@@ -166,8 +166,8 @@ async function handleStickyMessages(message) {
                     if (oldMessage && oldMessage.author.id === message.client.user.id) {
                         await oldMessage.delete();
                     }
-                } catch (error) {
-                    // Old message might already be deleted, ignore error
+                } catch (deleteError) {
+                    logger.debug('Could not delete old sticky message (may already be deleted):', deleteError.message);
                 }
             }
 
