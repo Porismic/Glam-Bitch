@@ -22,7 +22,7 @@ const client = new Client({
 client.commands = new Collection();
 client.config = {
     serverId: '1384268371452756089',
-    token: process.env.DISCORD_TOKEN || 'your_bot_token_here'
+    token: process.env.DISCORD_TOKEN
 };
 
 // Load command files
@@ -70,6 +70,11 @@ process.on('uncaughtException', error => {
 // Initialize database and start bot
 async function startBot() {
     try {
+        if (!client.config.token) {
+            logger.error('DISCORD_TOKEN environment variable is not set. Exiting.');
+            process.exit(1);
+        }
+
         await initializeDatabase();
         logger.info('Database initialized successfully');
         
