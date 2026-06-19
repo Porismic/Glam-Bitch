@@ -1,7 +1,8 @@
 const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
-const { isStaff } = require('../utils/permissions');
-const { getDatabase } = require('../database/init');
-const logger = require('../utils/logger');
+const { dbGet, dbAll, dbRun } = require('./utils/dbUtils');
+const { requireStaff, replyError, withErrorHandling, truncateText } = require('./utils/commandUtils');
+const { successEmbed, errorEmbed, infoEmbed } = require('./utils/embedUtils');
+const logger = require('./utils/logger');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -84,197 +85,123 @@ module.exports = {
                             { name: 'Ends With', value: 'ends' }
                         ))),
 
-    async execute(interaction) {
-        try {
-            // Check if user is staff
-            if (!await isStaff(interaction.member)) {
-                return await interaction.reply({ 
-                    content: '❌ You do not have permission to manage autoresponders.', 
-                    ephemeral: true 
-                });
-            }
+    execute: withErrorHandling('autoresponder', async (interaction) => {
+        if (!await requireStaff(interaction, null, '❌ You do not have permission to manage autoresponders.')) return;
 
-            const subcommand = interaction.options.getSubcommand();
+        const subcommand = interaction.options.getSubcommand();
 
-            switch (subcommand) {
-                case 'add':
-                    await handleAdd(interaction);
-                    break;
-                case 'remove':
-                    await handleRemove(interaction);
-                    break;
-                case 'list':
-                    await handleList(interaction);
-                    break;
-                case 'toggle':
-                    await handleToggle(interaction);
-                    break;
-                case 'edit':
-                    await handleEdit(interaction);
-                    break;
-                default:
-                    await interaction.reply({ 
-                        content: '❌ Unknown autoresponder command.', 
-                        ephemeral: true 
-                    });
-            }
-        } catch (error) {
-            logger.error('Error in autoresponder command:', error);
-            await interaction.reply({ 
-                content: '❌ An error occurred while managing autoresponders.', 
-                ephemeral: true 
-            });
+        switch (subcommand) {
+            case 'add':
+                await handleAdd(interaction);
+                break;
+            case 'remove':
+                await handleRemove(interaction);
+                break;
+            case 'list':
+                await handleList(interaction);
+                break;
+            case 'toggle':
+                await handleToggle(interaction);
+                break;
+            case 'edit':
+                await handleEdit(interaction);
+                break;
+            default:
+                await replyError(interaction, '❌ Unknown autoresponder command.');
         }
-    }
+    })
 };
 
 async function handleAdd(interaction) {
     const trigger = interaction.options.getString('trigger');
     const response = interaction.options.getString('response');
     const type = interaction.options.getString('type') || 'contains';
-    const db = getDatabase();
 
     try {
-        // Check if trigger already exists
-        const existing = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT id FROM autoresponders 
-                WHERE guild_id = ? AND LOWER(trigger_text) = LOWER(?)
-            `, [interaction.guild.id, trigger], (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+        const existing = await dbGet(`
+            SELECT id FROM autoresponders 
+            WHERE guild_id = ? AND LOWER(trigger_text) = LOWER(?)
+        `, [interaction.guild.id, trigger]);
 
         if (existing) {
-            return await interaction.reply({ 
-                content: '❌ An autoresponder with that trigger already exists.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ An autoresponder with that trigger already exists.');
         }
 
-        const result = await new Promise((resolve, reject) => {
-            db.run(`
-                INSERT INTO autoresponders (guild_id, trigger_text, response_text, trigger_type, created_by)
-                VALUES (?, ?, ?, ?, ?)
-            `, [interaction.guild.id, trigger, response, type, interaction.user.id], function(err) {
-                if (err) reject(err);
-                else resolve({ id: this.lastID });
-            });
-        });
+        const result = await dbRun(`
+            INSERT INTO autoresponders (guild_id, trigger_text, response_text, trigger_type, created_by)
+            VALUES (?, ?, ?, ?, ?)
+        `, [interaction.guild.id, trigger, response, type, interaction.user.id]);
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('Autoresponder Added')
+        const embed = successEmbed('Autoresponder Added')
             .addFields(
-                { name: 'ID', value: result.id.toString(), inline: true },
+                { name: 'ID', value: result.lastID.toString(), inline: true },
                 { name: 'Trigger', value: trigger, inline: true },
                 { name: 'Type', value: type.charAt(0).toUpperCase() + type.slice(1), inline: true },
-                { name: 'Response', value: response.length > 1024 ? response.substring(0, 1021) + '...' : response, inline: false }
-            )
-            .setTimestamp();
+                { name: 'Response', value: truncateText(response), inline: false }
+            );
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`Autoresponder added by ${interaction.user.tag}: "${trigger}" -> "${response}"`);
     } catch (error) {
         logger.error('Error adding autoresponder:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to add autoresponder.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to add autoresponder.');
     }
 }
 
 async function handleRemove(interaction) {
     const id = interaction.options.getInteger('id');
-    const db = getDatabase();
 
     try {
-        const autoresponder = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT * FROM autoresponders WHERE id = ? AND guild_id = ?
-            `, [id, interaction.guild.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+        const autoresponder = await dbGet(`
+            SELECT * FROM autoresponders WHERE id = ? AND guild_id = ?
+        `, [id, interaction.guild.id]);
 
         if (!autoresponder) {
-            return await interaction.reply({ 
-                content: '❌ Autoresponder not found.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ Autoresponder not found.');
         }
 
-        await new Promise((resolve, reject) => {
-            db.run(`
-                DELETE FROM autoresponders WHERE id = ? AND guild_id = ?
-            `, [id, interaction.guild.id], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            DELETE FROM autoresponders WHERE id = ? AND guild_id = ?
+        `, [id, interaction.guild.id]);
 
-        const embed = new EmbedBuilder()
-            .setColor('#ff0000')
-            .setTitle('Autoresponder Removed')
+        const embed = errorEmbed('Autoresponder Removed')
             .addFields(
                 { name: 'ID', value: id.toString(), inline: true },
                 { name: 'Trigger', value: autoresponder.trigger_text, inline: true },
                 { name: 'Type', value: autoresponder.trigger_type.charAt(0).toUpperCase() + autoresponder.trigger_type.slice(1), inline: true }
-            )
-            .setTimestamp();
+            );
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`Autoresponder removed by ${interaction.user.tag}: ID ${id}`);
     } catch (error) {
         logger.error('Error removing autoresponder:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to remove autoresponder.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to remove autoresponder.');
     }
 }
 
 async function handleList(interaction) {
-    const db = getDatabase();
-
     try {
-        const autoresponders = await new Promise((resolve, reject) => {
-            db.all(`
-                SELECT * FROM autoresponders WHERE guild_id = ? ORDER BY id ASC
-            `, [interaction.guild.id], (err, rows) => {
-                if (err) reject(err);
-                else resolve(rows || []);
-            });
-        });
+        const autoresponders = await dbAll(`
+            SELECT * FROM autoresponders WHERE guild_id = ? ORDER BY id ASC
+        `, [interaction.guild.id]);
 
         if (autoresponders.length === 0) {
-            return await interaction.reply({ 
-                content: '📝 No autoresponders configured for this server.', 
-                ephemeral: true 
-            });
+            return await interaction.reply({ content: '📝 No autoresponders configured for this server.', ephemeral: true });
         }
 
-        const embed = new EmbedBuilder()
-            .setColor('#0099ff')
-            .setTitle(`Autoresponders - ${interaction.guild.name}`)
-            .setDescription(`Total: ${autoresponders.length} autoresponders`)
-            .setTimestamp();
+        const embed = infoEmbed(`Autoresponders - ${interaction.guild.name}`)
+            .setDescription(`Total: ${autoresponders.length} autoresponders`);
 
-        // Split into chunks of 10 for better readability
         const chunks = [];
         for (let i = 0; i < autoresponders.length; i += 10) {
             chunks.push(autoresponders.slice(i, i + 10));
         }
 
-        const currentChunk = chunks[0];
-        
-        currentChunk.forEach(ar => {
+        chunks[0].forEach(ar => {
             const status = ar.enabled ? '✅' : '❌';
-            const trigger = ar.trigger_text.length > 50 ? ar.trigger_text.substring(0, 47) + '...' : ar.trigger_text;
-            const response = ar.response_text.length > 100 ? ar.response_text.substring(0, 97) + '...' : ar.response_text;
-            
+            const trigger = truncateText(ar.trigger_text, 50);
+            const response = truncateText(ar.response_text, 100);
+
             embed.addFields({
                 name: `${status} ID: ${ar.id} | ${ar.trigger_type.charAt(0).toUpperCase() + ar.trigger_type.slice(1)}`,
                 value: `**Trigger:** ${trigger}\n**Response:** ${response}`,
@@ -289,44 +216,27 @@ async function handleList(interaction) {
         await interaction.reply({ embeds: [embed] });
     } catch (error) {
         logger.error('Error listing autoresponders:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to list autoresponders.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to list autoresponders.');
     }
 }
 
 async function handleToggle(interaction) {
     const id = interaction.options.getInteger('id');
     const enabled = interaction.options.getBoolean('enabled');
-    const db = getDatabase();
 
     try {
-        const autoresponder = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT * FROM autoresponders WHERE id = ? AND guild_id = ?
-            `, [id, interaction.guild.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+        const autoresponder = await dbGet(`
+            SELECT * FROM autoresponders WHERE id = ? AND guild_id = ?
+        `, [id, interaction.guild.id]);
 
         if (!autoresponder) {
-            return await interaction.reply({ 
-                content: '❌ Autoresponder not found.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ Autoresponder not found.');
         }
 
-        await new Promise((resolve, reject) => {
-            db.run(`
-                UPDATE autoresponders SET enabled = ?, updated_at = CURRENT_TIMESTAMP 
-                WHERE id = ? AND guild_id = ?
-            `, [enabled ? 1 : 0, id, interaction.guild.id], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            UPDATE autoresponders SET enabled = ?, updated_at = CURRENT_TIMESTAMP 
+            WHERE id = ? AND guild_id = ?
+        `, [enabled ? 1 : 0, id, interaction.guild.id]);
 
         const embed = new EmbedBuilder()
             .setColor(enabled ? '#00ff00' : '#ff9900')
@@ -342,10 +252,7 @@ async function handleToggle(interaction) {
         logger.info(`Autoresponder ${enabled ? 'enabled' : 'disabled'} by ${interaction.user.tag}: ID ${id}`);
     } catch (error) {
         logger.error('Error toggling autoresponder:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to toggle autoresponder.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to toggle autoresponder.');
     }
 }
 
@@ -354,84 +261,47 @@ async function handleEdit(interaction) {
     const newTrigger = interaction.options.getString('trigger');
     const newResponse = interaction.options.getString('response');
     const newType = interaction.options.getString('type');
-    const db = getDatabase();
 
     try {
-        const autoresponder = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT * FROM autoresponders WHERE id = ? AND guild_id = ?
-            `, [id, interaction.guild.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+        const autoresponder = await dbGet(`
+            SELECT * FROM autoresponders WHERE id = ? AND guild_id = ?
+        `, [id, interaction.guild.id]);
 
         if (!autoresponder) {
-            return await interaction.reply({ 
-                content: '❌ Autoresponder not found.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ Autoresponder not found.');
         }
 
         if (!newTrigger && !newResponse && !newType) {
-            return await interaction.reply({ 
-                content: '❌ You must specify at least one field to edit.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ You must specify at least one field to edit.');
         }
 
-        // Check if new trigger conflicts with existing ones
         if (newTrigger && newTrigger.toLowerCase() !== autoresponder.trigger_text.toLowerCase()) {
-            const existing = await new Promise((resolve, reject) => {
-                db.get(`
-                    SELECT id FROM autoresponders 
-                    WHERE guild_id = ? AND LOWER(trigger_text) = LOWER(?) AND id != ?
-                `, [interaction.guild.id, newTrigger, id], (err, row) => {
-                    if (err) reject(err);
-                    else resolve(row);
-                });
-            });
+            const existing = await dbGet(`
+                SELECT id FROM autoresponders 
+                WHERE guild_id = ? AND LOWER(trigger_text) = LOWER(?) AND id != ?
+            `, [interaction.guild.id, newTrigger, id]);
 
             if (existing) {
-                return await interaction.reply({ 
-                    content: '❌ An autoresponder with that trigger already exists.', 
-                    ephemeral: true 
-                });
+                return await replyError(interaction, '❌ An autoresponder with that trigger already exists.');
             }
         }
 
         const updates = [];
         const values = [];
 
-        if (newTrigger) {
-            updates.push('trigger_text = ?');
-            values.push(newTrigger);
-        }
-        if (newResponse) {
-            updates.push('response_text = ?');
-            values.push(newResponse);
-        }
-        if (newType) {
-            updates.push('trigger_type = ?');
-            values.push(newType);
-        }
+        if (newTrigger) { updates.push('trigger_text = ?'); values.push(newTrigger); }
+        if (newResponse) { updates.push('response_text = ?'); values.push(newResponse); }
+        if (newType) { updates.push('trigger_type = ?'); values.push(newType); }
 
         updates.push('updated_at = CURRENT_TIMESTAMP');
         values.push(id, interaction.guild.id);
 
-        await new Promise((resolve, reject) => {
-            db.run(`
-                UPDATE autoresponders SET ${updates.join(', ')} 
-                WHERE id = ? AND guild_id = ?
-            `, values, (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            UPDATE autoresponders SET ${updates.join(', ')} 
+            WHERE id = ? AND guild_id = ?
+        `, values);
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('Autoresponder Updated')
+        const embed = successEmbed('Autoresponder Updated')
             .addFields(
                 { name: 'ID', value: id.toString(), inline: true },
                 { name: 'Old Trigger', value: autoresponder.trigger_text, inline: true },
@@ -439,30 +309,17 @@ async function handleEdit(interaction) {
             );
 
         if (newType) {
-            embed.addFields({ 
-                name: 'New Type', 
-                value: newType.charAt(0).toUpperCase() + newType.slice(1), 
-                inline: true 
-            });
+            embed.addFields({ name: 'New Type', value: newType.charAt(0).toUpperCase() + newType.slice(1), inline: true });
         }
 
         if (newResponse) {
-            embed.addFields({ 
-                name: 'New Response', 
-                value: newResponse.length > 1024 ? newResponse.substring(0, 1021) + '...' : newResponse, 
-                inline: false 
-            });
+            embed.addFields({ name: 'New Response', value: truncateText(newResponse), inline: false });
         }
-
-        embed.setTimestamp();
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`Autoresponder edited by ${interaction.user.tag}: ID ${id}`);
     } catch (error) {
         logger.error('Error editing autoresponder:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to edit autoresponder.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to edit autoresponder.');
     }
 }

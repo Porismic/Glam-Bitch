@@ -1,7 +1,8 @@
 const { SlashCommandBuilder, EmbedBuilder, ChannelType } = require('discord.js');
-const { isStaff } = require('../utils/permissions');
-const { getDatabase } = require('../database/init');
-const logger = require('../utils/logger');
+const { dbGet, dbRun, getServerConfig } = require('./utils/dbUtils');
+const { requireStaff, replyError, hasBotChannelPerms, withErrorHandling, truncateText } = require('./utils/commandUtils');
+const { successEmbed, infoEmbed } = require('./utils/embedUtils');
+const logger = require('./utils/logger');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -60,191 +61,113 @@ module.exports = {
                 .setName('disable')
                 .setDescription('Disable the welcome system')),
 
-    async execute(interaction) {
-        try {
-            // Check if user is staff
-            if (!await isStaff(interaction.member)) {
-                return await interaction.reply({ 
-                    content: '❌ You do not have permission to manage the welcome system.', 
-                    ephemeral: true 
-                });
-            }
+    execute: withErrorHandling('welcome', async (interaction) => {
+        if (!await requireStaff(interaction, null, '❌ You do not have permission to manage the welcome system.')) return;
 
-            const subcommand = interaction.options.getSubcommand();
+        const subcommand = interaction.options.getSubcommand();
 
-            switch (subcommand) {
-                case 'channel':
-                    await handleChannel(interaction);
-                    break;
-                case 'message':
-                    await handleMessage(interaction);
-                    break;
-                case 'mention-role':
-                    await handleMentionRole(interaction);
-                    break;
-                case 'ping-on-join':
-                    await handlePingOnJoin(interaction);
-                    break;
-                case 'test':
-                    await handleTest(interaction);
-                    break;
-                case 'view':
-                    await handleView(interaction);
-                    break;
-                case 'disable':
-                    await handleDisable(interaction);
-                    break;
-                default:
-                    await interaction.reply({ 
-                        content: '❌ Unknown welcome command.', 
-                        ephemeral: true 
-                    });
-            }
-        } catch (error) {
-            logger.error('Error in welcome command:', error);
-            await interaction.reply({ 
-                content: '❌ An error occurred while managing the welcome system.', 
-                ephemeral: true 
-            });
+        switch (subcommand) {
+            case 'channel':
+                await handleChannel(interaction);
+                break;
+            case 'message':
+                await handleMessage(interaction);
+                break;
+            case 'mention-role':
+                await handleMentionRole(interaction);
+                break;
+            case 'ping-on-join':
+                await handlePingOnJoin(interaction);
+                break;
+            case 'test':
+                await handleTest(interaction);
+                break;
+            case 'view':
+                await handleView(interaction);
+                break;
+            case 'disable':
+                await handleDisable(interaction);
+                break;
+            default:
+                await replyError(interaction, '❌ Unknown welcome command.');
         }
-    }
+    })
 };
 
 async function handleChannel(interaction) {
     const channel = interaction.options.getChannel('channel');
-    const db = getDatabase();
 
     try {
-        // Check if bot has permissions to send messages in the channel
-        const permissions = channel.permissionsFor(interaction.guild.members.me);
-        if (!permissions.has(['SendMessages', 'ViewChannel', 'EmbedLinks'])) {
-            return await interaction.reply({ 
-                content: '❌ I do not have permission to send messages, view channel, or embed links in that channel.', 
-                ephemeral: true 
-            });
+        if (!hasBotChannelPerms(channel, interaction.guild)) {
+            return await replyError(interaction, '❌ I do not have permission to send messages, view channel, or embed links in that channel.');
         }
 
-        await new Promise((resolve, reject) => {
-            db.run(`
-                INSERT OR REPLACE INTO server_config (guild_id, welcome_channel_id, updated_at)
-                VALUES (?, ?, CURRENT_TIMESTAMP)
-            `, [interaction.guild.id, channel.id], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            INSERT OR REPLACE INTO server_config (guild_id, welcome_channel_id, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+        `, [interaction.guild.id, channel.id]);
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('Welcome Channel Set')
-            .setDescription(`Welcome messages will now be sent to ${channel}`)
-            .setTimestamp();
-
+        const embed = successEmbed('Welcome Channel Set', `Welcome messages will now be sent to ${channel}`);
         await interaction.reply({ embeds: [embed] });
 
-        // Send a test message to the welcome channel
-        const testEmbed = new EmbedBuilder()
-            .setColor('#0099ff')
-            .setTitle('Welcome Channel Configured')
-            .setDescription('This channel has been set as the welcome channel.')
-            .addFields({ name: 'Configured by', value: interaction.user.tag })
-            .setTimestamp();
-
+        const testEmbed = infoEmbed('Welcome Channel Configured', 'This channel has been set as the welcome channel.')
+            .addFields({ name: 'Configured by', value: interaction.user.tag });
         await channel.send({ embeds: [testEmbed] });
         logger.info(`Welcome channel set to ${channel.name} by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error setting welcome channel:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to set welcome channel.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to set welcome channel.');
     }
 }
 
 async function handleMessage(interaction) {
     const message = interaction.options.getString('message');
-    const db = getDatabase();
 
     try {
-        await new Promise((resolve, reject) => {
-            db.run(`
-                INSERT OR REPLACE INTO server_config (guild_id, welcome_message, updated_at)
-                VALUES (?, ?, CURRENT_TIMESTAMP)
-            `, [interaction.guild.id, message], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            INSERT OR REPLACE INTO server_config (guild_id, welcome_message, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+        `, [interaction.guild.id, message]);
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('Welcome Message Set')
-            .addFields({ 
-                name: 'Message', 
-                value: message.length > 1024 ? message.substring(0, 1021) + '...' : message, 
-                inline: false 
-            })
-            .setFooter({ text: 'Use {user} for user mention, {server} for server name' })
-            .setTimestamp();
+        const embed = successEmbed('Welcome Message Set')
+            .addFields({ name: 'Message', value: truncateText(message), inline: false })
+            .setFooter({ text: 'Use {user} for user mention, {server} for server name' });
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`Welcome message updated by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error setting welcome message:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to set welcome message.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to set welcome message.');
     }
 }
 
 async function handleMentionRole(interaction) {
     const role = interaction.options.getRole('role');
-    const db = getDatabase();
 
     try {
-        await new Promise((resolve, reject) => {
-            db.run(`
-                INSERT OR REPLACE INTO server_config (guild_id, welcome_mention_role, updated_at)
-                VALUES (?, ?, CURRENT_TIMESTAMP)
-            `, [interaction.guild.id, role.id], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            INSERT OR REPLACE INTO server_config (guild_id, welcome_mention_role, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+        `, [interaction.guild.id, role.id]);
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('Welcome Mention Role Set')
-            .setDescription(`${role} will be mentioned when new users join`)
-            .setTimestamp();
-
+        const embed = successEmbed('Welcome Mention Role Set', `${role} will be mentioned when new users join`);
         await interaction.reply({ embeds: [embed] });
         logger.info(`Welcome mention role set to ${role.name} by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error setting welcome mention role:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to set welcome mention role.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to set welcome mention role.');
     }
 }
 
 async function handlePingOnJoin(interaction) {
     const enabled = interaction.options.getBoolean('enabled');
     const duration = interaction.options.getInteger('duration') || 300;
-    const db = getDatabase();
 
     try {
-        await new Promise((resolve, reject) => {
-            db.run(`
-                INSERT OR REPLACE INTO server_config (guild_id, ping_on_join, ping_duration, updated_at)
-                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-            `, [interaction.guild.id, enabled ? 1 : 0, duration], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            INSERT OR REPLACE INTO server_config (guild_id, ping_on_join, ping_duration, updated_at)
+            VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+        `, [interaction.guild.id, enabled ? 1 : 0, duration]);
 
         const embed = new EmbedBuilder()
             .setColor(enabled ? '#00ff00' : '#ff0000')
@@ -259,52 +182,30 @@ async function handlePingOnJoin(interaction) {
         logger.info(`Ping on join ${enabled ? 'enabled' : 'disabled'} by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error updating ping on join:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to update ping on join setting.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to update ping on join setting.');
     }
 }
 
 async function handleTest(interaction) {
-    const db = getDatabase();
-
     try {
-        const config = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT * FROM server_config WHERE guild_id = ?
-            `, [interaction.guild.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row || {});
-            });
-        });
+        const config = await getServerConfig(interaction.guild.id);
 
         if (!config.welcome_channel_id) {
-            return await interaction.reply({ 
-                content: '❌ Welcome channel is not configured. Use `/welcome channel` to set it up.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ Welcome channel is not configured. Use `/welcome channel` to set it up.');
         }
 
         const welcomeChannel = interaction.guild.channels.cache.get(config.welcome_channel_id);
         if (!welcomeChannel) {
-            return await interaction.reply({ 
-                content: '❌ Configured welcome channel no longer exists.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ Configured welcome channel no longer exists.');
         }
 
         let welcomeMessage = config.welcome_message || 'Welcome to {server}, {user}!';
         welcomeMessage = welcomeMessage.replace('{user}', `${interaction.user}`);
         welcomeMessage = welcomeMessage.replace('{server}', interaction.guild.name);
 
-        const embed = new EmbedBuilder()
-            .setColor('#0099ff')
-            .setTitle('🎉 Welcome Test')
-            .setDescription(welcomeMessage)
+        const embed = infoEmbed('🎉 Welcome Test', welcomeMessage)
             .setThumbnail(interaction.user.displayAvatarURL())
-            .setFooter({ text: 'This is a test message' })
-            .setTimestamp();
+            .setFooter({ text: 'This is a test message' });
 
         let content = '';
         if (config.welcome_mention_role) {
@@ -315,100 +216,47 @@ async function handleTest(interaction) {
         }
 
         await welcomeChannel.send({ content, embeds: [embed] });
-
-        await interaction.reply({ 
-            content: `✅ Test welcome message sent to ${welcomeChannel}`, 
-            ephemeral: true 
-        });
-
+        await interaction.reply({ content: `✅ Test welcome message sent to ${welcomeChannel}`, ephemeral: true });
         logger.info(`Welcome message tested by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error testing welcome message:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to send test welcome message.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to send test welcome message.');
     }
 }
 
 async function handleView(interaction) {
-    const db = getDatabase();
-
     try {
-        const config = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT * FROM server_config WHERE guild_id = ?
-            `, [interaction.guild.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row || {});
-            });
-        });
+        const config = await getServerConfig(interaction.guild.id);
 
-        const embed = new EmbedBuilder()
-            .setColor('#0099ff')
-            .setTitle(`Welcome Configuration - ${interaction.guild.name}`)
+        const embed = infoEmbed(`Welcome Configuration - ${interaction.guild.name}`)
             .addFields(
-                { 
-                    name: 'Welcome Channel', 
-                    value: config.welcome_channel_id ? `<#${config.welcome_channel_id}>` : 'Not set', 
-                    inline: true 
-                },
-                { 
-                    name: 'Mention Role', 
-                    value: config.welcome_mention_role ? `<@&${config.welcome_mention_role}>` : 'Not set', 
-                    inline: true 
-                },
-                { 
-                    name: 'Ping on Join', 
-                    value: config.ping_on_join ? `Enabled (${config.ping_duration || 300}s)` : 'Disabled', 
-                    inline: true 
-                }
-            )
-            .setTimestamp();
+                { name: 'Welcome Channel', value: config.welcome_channel_id ? `<#${config.welcome_channel_id}>` : 'Not set', inline: true },
+                { name: 'Mention Role', value: config.welcome_mention_role ? `<@&${config.welcome_mention_role}>` : 'Not set', inline: true },
+                { name: 'Ping on Join', value: config.ping_on_join ? `Enabled (${config.ping_duration || 300}s)` : 'Disabled', inline: true }
+            );
 
         if (config.welcome_message) {
-            embed.addFields({ 
-                name: 'Welcome Message', 
-                value: config.welcome_message.length > 1024 ? 
-                    config.welcome_message.substring(0, 1021) + '...' : 
-                    config.welcome_message, 
-                inline: false 
-            });
+            embed.addFields({ name: 'Welcome Message', value: truncateText(config.welcome_message), inline: false });
         } else {
-            embed.addFields({ 
-                name: 'Welcome Message', 
-                value: 'Welcome to {server}, {user}! (default)', 
-                inline: false 
-            });
+            embed.addFields({ name: 'Welcome Message', value: 'Welcome to {server}, {user}! (default)', inline: false });
         }
 
         embed.setFooter({ text: 'Use {user} for user mention, {server} for server name' });
-
         await interaction.reply({ embeds: [embed] });
     } catch (error) {
         logger.error('Error viewing welcome configuration:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to retrieve welcome configuration.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to retrieve welcome configuration.');
     }
 }
 
 async function handleDisable(interaction) {
-    const db = getDatabase();
-
     try {
-        await new Promise((resolve, reject) => {
-            db.run(`
-                UPDATE server_config 
-                SET welcome_channel_id = NULL, welcome_message = NULL, 
-                    welcome_mention_role = NULL, ping_on_join = 0, updated_at = CURRENT_TIMESTAMP
-                WHERE guild_id = ?
-            `, [interaction.guild.id], (err) => {
-                if (err) reject(err);
-                else resolve();
-            });
-        });
+        await dbRun(`
+            UPDATE server_config 
+            SET welcome_channel_id = NULL, welcome_message = NULL, 
+                welcome_mention_role = NULL, ping_on_join = 0, updated_at = CURRENT_TIMESTAMP
+            WHERE guild_id = ?
+        `, [interaction.guild.id]);
 
         const embed = new EmbedBuilder()
             .setColor('#ff9900')
@@ -420,9 +268,6 @@ async function handleDisable(interaction) {
         logger.info(`Welcome system disabled by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error disabling welcome system:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to disable welcome system.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to disable welcome system.');
     }
 }

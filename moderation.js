@@ -1,6 +1,9 @@
 const { SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder } = require('discord.js');
-const { isStaff, logModAction } = require('../utils/permissions');
-const logger = require('../utils/logger');
+const { isStaff, logModAction } = require('./permissions');
+const { dbGet, dbAll, dbRun } = require('./utils/dbUtils');
+const { requireStaff, replyError, checkRoleHierarchy, withErrorHandling } = require('./utils/commandUtils');
+const { modActionEmbed, infoEmbed } = require('./utils/embedUtils');
+const logger = require('./utils/logger');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -173,69 +176,27 @@ module.exports = {
                         .setDescription('Reason for removing timeout')
                         .setRequired(false))),
 
-    async execute(interaction) {
-        try {
-            // Check if user is staff
-            if (!await isStaff(interaction.member)) {
-                return await interaction.reply({ 
-                    content: '❌ You do not have permission to use moderation commands.', 
-                    ephemeral: true 
-                });
-            }
+    execute: withErrorHandling('moderation', async (interaction) => {
+        if (!await requireStaff(interaction, null, '❌ You do not have permission to use moderation commands.')) return;
 
-            const subcommand = interaction.options.getSubcommand();
+        const subcommand = interaction.options.getSubcommand();
 
-            switch (subcommand) {
-                case 'ban':
-                    await handleBan(interaction);
-                    break;
-                case 'kick':
-                    await handleKick(interaction);
-                    break;
-                case 'timeout':
-                    await handleTimeout(interaction);
-                    break;
-                case 'warn':
-                    await handleWarn(interaction);
-                    break;
-                case 'unban':
-                    await handleUnban(interaction);
-                    break;
-                case 'clear':
-                    await handleClear(interaction);
-                    break;
-                case 'guillotine':
-                    await handleGuillotine(interaction);
-                    break;
-                case 'history':
-                    await handleHistory(interaction);
-                    break;
-                case 'history-remove':
-                    await handleHistoryRemove(interaction);
-                    break;
-                case 'role-add':
-                    await handleRoleAdd(interaction);
-                    break;
-                case 'role-remove':
-                    await handleRoleRemove(interaction);
-                    break;
-                case 'untimeout':
-                    await handleUntimeout(interaction);
-                    break;
-                default:
-                    await interaction.reply({ 
-                        content: '❌ Unknown moderation command.', 
-                        ephemeral: true 
-                    });
-            }
-        } catch (error) {
-            logger.error('Error in moderation command:', error);
-            await interaction.reply({ 
-                content: '❌ An error occurred while executing the moderation command.', 
-                ephemeral: true 
-            });
+        switch (subcommand) {
+            case 'ban': await handleBan(interaction); break;
+            case 'kick': await handleKick(interaction); break;
+            case 'timeout': await handleTimeout(interaction); break;
+            case 'warn': await handleWarn(interaction); break;
+            case 'unban': await handleUnban(interaction); break;
+            case 'clear': await handleClear(interaction); break;
+            case 'guillotine': await handleGuillotine(interaction); break;
+            case 'history': await handleHistory(interaction); break;
+            case 'history-remove': await handleHistoryRemove(interaction); break;
+            case 'role-add': await handleRoleAdd(interaction); break;
+            case 'role-remove': await handleRoleRemove(interaction); break;
+            case 'untimeout': await handleUntimeout(interaction); break;
+            default: await replyError(interaction, '❌ Unknown moderation command.');
         }
-    }
+    })
 };
 
 async function handleBan(interaction) {
@@ -245,40 +206,28 @@ async function handleBan(interaction) {
 
     try {
         const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-        
-        if (member && member.roles.highest.position >= interaction.member.roles.highest.position) {
-            return await interaction.reply({ 
-                content: '❌ You cannot ban a user with equal or higher roles.', 
-                ephemeral: true 
-            });
-        }
 
-        await interaction.guild.members.ban(user.id, { 
-            deleteMessageDays: deleteDays, 
-            reason: `${reason} | Banned by ${interaction.user.tag}` 
+        if (member && !await checkRoleHierarchy(interaction, member, 'ban')) return;
+
+        await interaction.guild.members.ban(user.id, {
+            deleteMessageDays: deleteDays,
+            reason: `${reason} | Banned by ${interaction.user.tag}`
         });
 
         await logModAction(interaction.guild.id, user.id, interaction.user.id, 'ban', reason);
 
-        const embed = new EmbedBuilder()
-            .setColor('#ff0000')
-            .setTitle('User Banned')
-            .addFields(
-                { name: 'User', value: `${user.tag} (${user.id})`, inline: true },
-                { name: 'Moderator', value: `${interaction.user.tag}`, inline: true },
-                { name: 'Reason', value: reason, inline: false },
-                { name: 'Messages Deleted', value: `${deleteDays} days`, inline: true }
-            )
-            .setTimestamp();
+        const embed = modActionEmbed('ban', {
+            targetTag: user.tag, targetId: user.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: 'User Banned',
+            extraFields: [{ name: 'Messages Deleted', value: `${deleteDays} days`, inline: true }]
+        });
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`User ${user.tag} banned by ${interaction.user.tag} for: ${reason}`);
     } catch (error) {
         logger.error('Error banning user:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to ban user. They may have already left the server or have higher permissions.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to ban user. They may have already left the server or have higher permissions.');
     }
 }
 
@@ -288,35 +237,23 @@ async function handleKick(interaction) {
 
     try {
         const member = await interaction.guild.members.fetch(user.id);
-        
-        if (member.roles.highest.position >= interaction.member.roles.highest.position) {
-            return await interaction.reply({ 
-                content: '❌ You cannot kick a user with equal or higher roles.', 
-                ephemeral: true 
-            });
-        }
+
+        if (!await checkRoleHierarchy(interaction, member, 'kick')) return;
 
         await member.kick(`${reason} | Kicked by ${interaction.user.tag}`);
         await logModAction(interaction.guild.id, user.id, interaction.user.id, 'kick', reason);
 
-        const embed = new EmbedBuilder()
-            .setColor('#ff9900')
-            .setTitle('User Kicked')
-            .addFields(
-                { name: 'User', value: `${user.tag} (${user.id})`, inline: true },
-                { name: 'Moderator', value: `${interaction.user.tag}`, inline: true },
-                { name: 'Reason', value: reason, inline: false }
-            )
-            .setTimestamp();
+        const embed = modActionEmbed('kick', {
+            targetTag: user.tag, targetId: user.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: 'User Kicked'
+        });
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`User ${user.tag} kicked by ${interaction.user.tag} for: ${reason}`);
     } catch (error) {
         logger.error('Error kicking user:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to kick user. They may not be in the server or have higher permissions.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to kick user. They may not be in the server or have higher permissions.');
     }
 }
 
@@ -327,37 +264,25 @@ async function handleTimeout(interaction) {
 
     try {
         const member = await interaction.guild.members.fetch(user.id);
-        
-        if (member.roles.highest.position >= interaction.member.roles.highest.position) {
-            return await interaction.reply({ 
-                content: '❌ You cannot timeout a user with equal or higher roles.', 
-                ephemeral: true 
-            });
-        }
+
+        if (!await checkRoleHierarchy(interaction, member, 'timeout')) return;
 
         const timeoutUntil = new Date(Date.now() + duration * 60 * 1000);
         await member.timeout(timeoutUntil, `${reason} | Timed out by ${interaction.user.tag}`);
         await logModAction(interaction.guild.id, user.id, interaction.user.id, 'timeout', reason, duration);
 
-        const embed = new EmbedBuilder()
-            .setColor('#ffff00')
-            .setTitle('User Timed Out')
-            .addFields(
-                { name: 'User', value: `${user.tag} (${user.id})`, inline: true },
-                { name: 'Moderator', value: `${interaction.user.tag}`, inline: true },
-                { name: 'Duration', value: `${duration} minutes`, inline: true },
-                { name: 'Reason', value: reason, inline: false }
-            )
-            .setTimestamp();
+        const embed = modActionEmbed('timeout', {
+            targetTag: user.tag, targetId: user.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: 'User Timed Out',
+            extraFields: [{ name: 'Duration', value: `${duration} minutes`, inline: true }]
+        });
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`User ${user.tag} timed out by ${interaction.user.tag} for ${duration} minutes: ${reason}`);
     } catch (error) {
         logger.error('Error timing out user:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to timeout user. They may not be in the server or have higher permissions.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to timeout user. They may not be in the server or have higher permissions.');
     }
 }
 
@@ -368,19 +293,14 @@ async function handleWarn(interaction) {
     try {
         await logModAction(interaction.guild.id, user.id, interaction.user.id, 'warn', reason);
 
-        const embed = new EmbedBuilder()
-            .setColor('#ffaa00')
-            .setTitle('User Warned')
-            .addFields(
-                { name: 'User', value: `${user.tag} (${user.id})`, inline: true },
-                { name: 'Moderator', value: `${interaction.user.tag}`, inline: true },
-                { name: 'Reason', value: reason, inline: false }
-            )
-            .setTimestamp();
+        const embed = modActionEmbed('warn', {
+            targetTag: user.tag, targetId: user.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: 'User Warned'
+        });
 
         await interaction.reply({ embeds: [embed] });
 
-        // Try to DM the user about the warning
         try {
             const dmEmbed = new EmbedBuilder()
                 .setColor('#ffaa00')
@@ -388,7 +308,6 @@ async function handleWarn(interaction) {
                 .setDescription(`You have been warned by ${interaction.user.tag}`)
                 .addFields({ name: 'Reason', value: reason })
                 .setTimestamp();
-
             await user.send({ embeds: [dmEmbed] });
         } catch (dmError) {
             logger.warn(`Could not DM warning to ${user.tag}:`, dmError.message);
@@ -397,10 +316,7 @@ async function handleWarn(interaction) {
         logger.info(`User ${user.tag} warned by ${interaction.user.tag} for: ${reason}`);
     } catch (error) {
         logger.error('Error warning user:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to warn user.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to warn user.');
     }
 }
 
@@ -410,35 +326,25 @@ async function handleUnban(interaction) {
 
     try {
         const ban = await interaction.guild.bans.fetch(userId).catch(() => null);
-        
+
         if (!ban) {
-            return await interaction.reply({ 
-                content: '❌ User is not banned or user ID is invalid.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ User is not banned or user ID is invalid.');
         }
 
         await interaction.guild.members.unban(userId, `${reason} | Unbanned by ${interaction.user.tag}`);
         await logModAction(interaction.guild.id, userId, interaction.user.id, 'unban', reason);
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('User Unbanned')
-            .addFields(
-                { name: 'User', value: `${ban.user.tag} (${ban.user.id})`, inline: true },
-                { name: 'Moderator', value: `${interaction.user.tag}`, inline: true },
-                { name: 'Reason', value: reason, inline: false }
-            )
-            .setTimestamp();
+        const embed = modActionEmbed('unban', {
+            targetTag: ban.user.tag, targetId: ban.user.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: 'User Unbanned'
+        });
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`User ${ban.user.tag} unbanned by ${interaction.user.tag} for: ${reason}`);
     } catch (error) {
         logger.error('Error unbanning user:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to unban user. Check the user ID and try again.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to unban user. Check the user ID and try again.');
     }
 }
 
@@ -454,9 +360,7 @@ async function handleClear(interaction) {
             messagesToDelete = messages.filter(msg => msg.author.id === targetUser.id);
         }
 
-        // Remove the command message from the collection
         messagesToDelete.delete(interaction.id);
-
         const deletedMessages = await interaction.channel.bulkDelete(messagesToDelete, true);
 
         const embed = new EmbedBuilder()
@@ -465,27 +369,21 @@ async function handleClear(interaction) {
             .addFields(
                 { name: 'Amount', value: `${deletedMessages.size} messages`, inline: true },
                 { name: 'Moderator', value: `${interaction.user.tag}`, inline: true }
-            );
+            )
+            .setTimestamp();
 
         if (targetUser) {
             embed.addFields({ name: 'Target User', value: `${targetUser.tag}`, inline: true });
         }
 
-        embed.setTimestamp();
-
         await interaction.reply({ embeds: [embed], ephemeral: true });
-        
-        // Log the action
+
         const reason = targetUser ? `Cleared ${deletedMessages.size} messages from ${targetUser.tag}` : `Cleared ${deletedMessages.size} messages`;
         await logModAction(interaction.guild.id, targetUser?.id || 'bulk', interaction.user.id, 'clear', reason);
-        
         logger.info(`${interaction.user.tag} cleared ${deletedMessages.size} messages in ${interaction.channel.name}`);
     } catch (error) {
         logger.error('Error clearing messages:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to clear messages. Messages may be too old (older than 14 days).', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to clear messages. Messages may be too old (older than 14 days).');
     }
 }
 
@@ -493,32 +391,19 @@ async function handleGuillotine(interaction) {
     const targetUser = interaction.options.getUser('user');
     const trapChannel = interaction.options.getChannel('channel');
     const reason = interaction.options.getString('reason') || 'No reason provided';
-    
+
     try {
         const member = await interaction.guild.members.fetch(targetUser.id);
-        
+
         if (!member) {
-            return await interaction.reply({ 
-                content: '❌ User not found in this server.', 
-                ephemeral: true 
-            });
+            return await replyError(interaction, '❌ User not found in this server.');
         }
 
-        // Check if target has higher permissions
-        if (member.roles.highest.position >= interaction.member.roles.highest.position) {
-            return await interaction.reply({ 
-                content: '❌ You cannot guillotine someone with equal or higher permissions.', 
-                ephemeral: true 
-            });
-        }
+        if (!await checkRoleHierarchy(interaction, member, 'guillotine')) return;
 
-        // Store current roles for logging
         const currentRoles = member.roles.cache.filter(role => role.id !== interaction.guild.id).map(role => role.name);
-        
-        // Remove all roles
         await member.roles.set([], `Guillotined by ${interaction.user.tag}: ${reason}`);
-        
-        // Create or get the trap role for the specific channel
+
         let trapRole = interaction.guild.roles.cache.find(role => role.name === `Trapped-${trapChannel.name}`);
         if (!trapRole) {
             trapRole = await interaction.guild.roles.create({
@@ -527,78 +412,60 @@ async function handleGuillotine(interaction) {
                 reason: 'Guillotine trap role',
                 permissions: []
             });
-            
-            // Set permissions for the trap channel
+
             await trapChannel.permissionOverwrites.set([
-                {
-                    id: interaction.guild.id,
-                    deny: ['ViewChannel']
-                },
-                {
-                    id: trapRole.id,
-                    allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory']
-                }
+                { id: interaction.guild.id, deny: ['ViewChannel'] },
+                { id: trapRole.id, allow: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'] }
             ]);
         }
-        
-        // Add trap role
+
         await member.roles.add(trapRole, `Guillotined by ${interaction.user.tag}`);
-        
-        // Log the action
         await logModAction(interaction.guild.id, targetUser.id, interaction.user.id, 'guillotine', `${reason} | Trapped in ${trapChannel.name} | Removed roles: ${currentRoles.join(', ')}`);
-        
-        const embed = new EmbedBuilder()
-            .setColor('#8B0000')
-            .setTitle('⚔️ User Guillotined')
-            .setThumbnail(targetUser.displayAvatarURL())
-            .addFields(
-                { name: 'User', value: `${targetUser.tag} (${targetUser.id})`, inline: true },
-                { name: 'Moderator', value: interaction.user.tag, inline: true },
+
+        const embed = modActionEmbed('guillotine', {
+            targetTag: targetUser.tag, targetId: targetUser.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: '⚔️ User Guillotined',
+            extraFields: [
                 { name: 'Trap Channel', value: trapChannel.toString(), inline: true },
-                { name: 'Removed Roles', value: currentRoles.length > 0 ? currentRoles.join(', ') : 'None', inline: false },
-                { name: 'Reason', value: reason, inline: false }
-            )
-            .setTimestamp();
+                { name: 'Removed Roles', value: currentRoles.length > 0 ? currentRoles.join(', ') : 'None', inline: false }
+            ]
+        }).setThumbnail(targetUser.displayAvatarURL());
 
         await interaction.reply({ embeds: [embed] });
-        
-        // Send DM to user
+
         try {
             await targetUser.send(`You have been guillotined in **${interaction.guild.name}** and trapped in ${trapChannel}.\n**Reason:** ${reason}`);
         } catch (error) {
             // User might have DMs disabled
         }
-        
+
         logger.info(`${interaction.user.tag} guillotined ${targetUser.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error guillotining user:', error);
-        await interaction.reply({ 
-            content: '❌ Failed to guillotine user. Please check permissions.', 
-            ephemeral: true 
-        });
+        await replyError(interaction, '❌ Failed to guillotine user. Please check permissions.');
     }
 }
 
 async function handleHistory(interaction) {
     const targetUser = interaction.options.getUser('user');
     const limit = Math.min(interaction.options.getInteger('limit') || 10, 20);
-    
+
     try {
-        const modLogs = await getModLogs(interaction.guild.id, targetUser.id, limit);
-        
+        const modLogs = await dbAll(`
+            SELECT * FROM mod_logs 
+            WHERE guild_id = ? AND user_id = ? 
+            ORDER BY created_at DESC 
+            LIMIT ?
+        `, [interaction.guild.id, targetUser.id, limit]);
+
         if (modLogs.length === 0) {
-            return await interaction.reply({
-                content: `📭 No moderation history found for ${targetUser.tag}.`,
-                ephemeral: true
-            });
+            return await interaction.reply({ content: `📭 No moderation history found for ${targetUser.tag}.`, ephemeral: true });
         }
 
-        const embed = new EmbedBuilder()
-            .setColor('#0099ff')
-            .setTitle(`📋 Moderation History - ${targetUser.tag}`)
+        const embed = infoEmbed(`📋 Moderation History - ${targetUser.tag}`)
             .setThumbnail(targetUser.displayAvatarURL())
-            .setDescription(`Showing ${modLogs.length} most recent entries`)
-            .setTimestamp();
+            .setDescription(`Showing ${modLogs.length} most recent entries`);
 
         modLogs.forEach(log => {
             const date = new Date(log.created_at).toLocaleDateString();
@@ -613,64 +480,35 @@ async function handleHistory(interaction) {
         await interaction.reply({ embeds: [embed] });
     } catch (error) {
         logger.error('Error getting moderation history:', error);
-        await interaction.reply({
-            content: '❌ Failed to retrieve moderation history.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to retrieve moderation history.');
     }
 }
 
 async function handleHistoryRemove(interaction) {
     const entryId = interaction.options.getInteger('entry_id');
-    const db = getDatabase();
-    
+
     try {
-        // Check if entry exists and belongs to this guild
-        const entry = await new Promise((resolve, reject) => {
-            db.get(`
-                SELECT * FROM mod_logs 
-                WHERE id = ? AND guild_id = ?
-            `, [entryId, interaction.guild.id], (err, row) => {
-                if (err) reject(err);
-                else resolve(row);
-            });
-        });
+        const entry = await dbGet(`
+            SELECT * FROM mod_logs WHERE id = ? AND guild_id = ?
+        `, [entryId, interaction.guild.id]);
 
         if (!entry) {
-            return await interaction.reply({
-                content: '❌ Moderation log entry not found.',
-                ephemeral: true
-            });
+            return await replyError(interaction, '❌ Moderation log entry not found.');
         }
 
-        // Delete the entry
-        const result = await new Promise((resolve, reject) => {
-            db.run(`
-                DELETE FROM mod_logs 
-                WHERE id = ? AND guild_id = ?
-            `, [entryId, interaction.guild.id], function(err) {
-                if (err) reject(err);
-                else resolve(this.changes);
-            });
-        });
+        const result = await dbRun(`
+            DELETE FROM mod_logs WHERE id = ? AND guild_id = ?
+        `, [entryId, interaction.guild.id]);
 
-        if (result > 0) {
-            await interaction.reply({
-                content: `✅ Removed moderation log entry ${entryId} for <@${entry.user_id}>.`
-            });
+        if (result.changes > 0) {
+            await interaction.reply({ content: `✅ Removed moderation log entry ${entryId} for <@${entry.user_id}>.` });
             logger.info(`${interaction.user.tag} removed mod log entry ${entryId}`);
         } else {
-            await interaction.reply({
-                content: '❌ Failed to remove moderation log entry.',
-                ephemeral: true
-            });
+            await replyError(interaction, '❌ Failed to remove moderation log entry.');
         }
     } catch (error) {
         logger.error('Error removing mod log entry:', error);
-        await interaction.reply({
-            content: '❌ Failed to remove moderation log entry.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to remove moderation log entry.');
     }
 }
 
@@ -678,56 +516,37 @@ async function handleRoleAdd(interaction) {
     const targetUser = interaction.options.getUser('user');
     const role = interaction.options.getRole('role');
     const reason = interaction.options.getString('reason') || 'No reason provided';
-    
+
     try {
         const member = await interaction.guild.members.fetch(targetUser.id);
-        
+
         if (!member) {
-            return await interaction.reply({
-                content: '❌ User not found in this server.',
-                ephemeral: true
-            });
+            return await replyError(interaction, '❌ User not found in this server.');
         }
 
         if (member.roles.cache.has(role.id)) {
-            return await interaction.reply({
-                content: `❌ ${targetUser.tag} already has the role ${role.name}.`,
-                ephemeral: true
-            });
+            return await replyError(interaction, `❌ ${targetUser.tag} already has the role ${role.name}.`);
         }
 
-        // Check role hierarchy
         if (role.position >= interaction.member.roles.highest.position) {
-            return await interaction.reply({
-                content: '❌ You cannot assign a role equal to or higher than your highest role.',
-                ephemeral: true
-            });
+            return await replyError(interaction, '❌ You cannot assign a role equal to or higher than your highest role.');
         }
 
         await member.roles.add(role, `Role added by ${interaction.user.tag}: ${reason}`);
-        
-        // Log the action
         await logModAction(interaction.guild.id, targetUser.id, interaction.user.id, 'role_add', `Added role: ${role.name} | Reason: ${reason}`);
-        
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('✅ Role Added')
-            .addFields(
-                { name: 'User', value: `${targetUser.tag}`, inline: true },
-                { name: 'Role', value: `${role}`, inline: true },
-                { name: 'Moderator', value: interaction.user.tag, inline: true },
-                { name: 'Reason', value: reason, inline: false }
-            )
-            .setTimestamp();
+
+        const embed = modActionEmbed('role_add', {
+            targetTag: targetUser.tag, targetId: targetUser.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: '✅ Role Added',
+            extraFields: [{ name: 'Role', value: `${role}`, inline: true }]
+        });
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`${interaction.user.tag} added role ${role.name} to ${targetUser.tag}`);
     } catch (error) {
         logger.error('Error adding role:', error);
-        await interaction.reply({
-            content: '❌ Failed to add role. Please check permissions.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to add role. Please check permissions.');
     }
 }
 
@@ -735,111 +554,75 @@ async function handleRoleRemove(interaction) {
     const targetUser = interaction.options.getUser('user');
     const role = interaction.options.getRole('role');
     const reason = interaction.options.getString('reason') || 'No reason provided';
-    
+
     try {
         const member = await interaction.guild.members.fetch(targetUser.id);
-        
+
         if (!member) {
-            return await interaction.reply({
-                content: '❌ User not found in this server.',
-                ephemeral: true
-            });
+            return await replyError(interaction, '❌ User not found in this server.');
         }
 
         if (!member.roles.cache.has(role.id)) {
-            return await interaction.reply({
-                content: `❌ ${targetUser.tag} doesn't have the role ${role.name}.`,
-                ephemeral: true
-            });
+            return await replyError(interaction, `❌ ${targetUser.tag} doesn't have the role ${role.name}.`);
         }
 
-        // Check role hierarchy
         if (role.position >= interaction.member.roles.highest.position) {
-            return await interaction.reply({
-                content: '❌ You cannot remove a role equal to or higher than your highest role.',
-                ephemeral: true
-            });
+            return await replyError(interaction, '❌ You cannot remove a role equal to or higher than your highest role.');
         }
 
         await member.roles.remove(role, `Role removed by ${interaction.user.tag}: ${reason}`);
-        
-        // Log the action
         await logModAction(interaction.guild.id, targetUser.id, interaction.user.id, 'role_remove', `Removed role: ${role.name} | Reason: ${reason}`);
-        
-        const embed = new EmbedBuilder()
-            .setColor('#ff9900')
-            .setTitle('🗑️ Role Removed')
-            .addFields(
-                { name: 'User', value: `${targetUser.tag}`, inline: true },
-                { name: 'Role', value: `${role}`, inline: true },
-                { name: 'Moderator', value: interaction.user.tag, inline: true },
-                { name: 'Reason', value: reason, inline: false }
-            )
-            .setTimestamp();
+
+        const embed = modActionEmbed('role_remove', {
+            targetTag: targetUser.tag, targetId: targetUser.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: '🗑️ Role Removed',
+            extraFields: [{ name: 'Role', value: `${role}`, inline: true }]
+        });
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`${interaction.user.tag} removed role ${role.name} from ${targetUser.tag}`);
     } catch (error) {
         logger.error('Error removing role:', error);
-        await interaction.reply({
-            content: '❌ Failed to remove role. Please check permissions.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to remove role. Please check permissions.');
     }
 }
 
 async function handleUntimeout(interaction) {
     const targetUser = interaction.options.getUser('user');
     const reason = interaction.options.getString('reason') || 'No reason provided';
-    
+
     try {
         const member = await interaction.guild.members.fetch(targetUser.id);
-        
+
         if (!member) {
-            return await interaction.reply({
-                content: '❌ User not found in this server.',
-                ephemeral: true
-            });
+            return await replyError(interaction, '❌ User not found in this server.');
         }
 
         if (!member.isCommunicationDisabled()) {
-            return await interaction.reply({
-                content: `❌ ${targetUser.tag} is not currently timed out.`,
-                ephemeral: true
-            });
+            return await replyError(interaction, `❌ ${targetUser.tag} is not currently timed out.`);
         }
 
         await member.timeout(null, `Timeout removed by ${interaction.user.tag}: ${reason}`);
-        
-        // Log the action
         await logModAction(interaction.guild.id, targetUser.id, interaction.user.id, 'untimeout', reason);
-        
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('🔓 Timeout Removed')
-            .setThumbnail(targetUser.displayAvatarURL())
-            .addFields(
-                { name: 'User', value: `${targetUser.tag} (${targetUser.id})`, inline: true },
-                { name: 'Moderator', value: interaction.user.tag, inline: true },
-                { name: 'Reason', value: reason, inline: false }
-            )
-            .setTimestamp();
+
+        const embed = modActionEmbed('untimeout', {
+            targetTag: targetUser.tag, targetId: targetUser.id,
+            moderatorTag: interaction.user.tag, reason,
+            title: '🔓 Timeout Removed'
+        }).setThumbnail(targetUser.displayAvatarURL());
 
         await interaction.reply({ embeds: [embed] });
-        
-        // Send DM to user
+
         try {
             await targetUser.send(`Your timeout has been removed in **${interaction.guild.name}**.\n**Reason:** ${reason}`);
         } catch (error) {
             // User might have DMs disabled
         }
-        
+
         logger.info(`${interaction.user.tag} removed timeout from ${targetUser.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error removing timeout:', error);
-        await interaction.reply({
-            content: '❌ Failed to remove timeout. Please check permissions.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to remove timeout. Please check permissions.');
     }
 }

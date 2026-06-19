@@ -1,7 +1,8 @@
-const { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits } = require('discord.js');
-const { isStaff } = require('../utils/permissions');
-const { getDatabase } = require('../database/init');
-const logger = require('../utils/logger');
+const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const { dbAll, dbRun } = require('./utils/dbUtils');
+const { requireStaff, replyError, withErrorHandling } = require('./utils/commandUtils');
+const { successEmbed, infoEmbed } = require('./utils/embedUtils');
+const logger = require('./utils/logger');
 
 module.exports = {
     data: new SlashCommandBuilder()
@@ -40,14 +41,8 @@ module.exports = {
                         .setDescription('User to test the boost message with')
                         .setRequired(false))),
 
-    async execute(interaction) {
-        // Check if user is staff
-        if (!await isStaff(interaction.member)) {
-            return await interaction.reply({
-                content: '❌ You need to be a staff member to use this command.',
-                ephemeral: true
-            });
-        }
+    execute: withErrorHandling('boostmessage', async (interaction) => {
+        if (!await requireStaff(interaction)) return;
 
         const subcommand = interaction.options.getSubcommand();
 
@@ -65,86 +60,52 @@ module.exports = {
                 await handleTest(interaction);
                 break;
             default:
-                await interaction.reply({
-                    content: '❌ Invalid subcommand.',
-                    ephemeral: true
-                });
+                await replyError(interaction, '❌ Invalid subcommand.');
         }
-    }
+    })
 };
 
 async function handleAdd(interaction) {
     const message = interaction.options.getString('message');
     const channel = interaction.options.getChannel('channel');
-    
-    const db = getDatabase();
-    
-    try {
-        await new Promise((resolve, reject) => {
-            db.run(`
-                INSERT INTO boost_messages (guild_id, message_text, channel_id, created_by)
-                VALUES (?, ?, ?, ?)
-            `, [
-                interaction.guild.id,
-                message,
-                channel?.id || null,
-                interaction.user.id
-            ], function(err) {
-                if (err) reject(err);
-                else resolve(this.lastID);
-            });
-        });
 
-        const embed = new EmbedBuilder()
-            .setColor('#00ff00')
-            .setTitle('✅ Boost Message Added')
+    try {
+        await dbRun(`
+            INSERT INTO boost_messages (guild_id, message_text, channel_id, created_by)
+            VALUES (?, ?, ?, ?)
+        `, [interaction.guild.id, message, channel?.id || null, interaction.user.id]);
+
+        const embed = successEmbed('✅ Boost Message Added')
             .setDescription(`**Message:** ${message}`)
             .addFields(
                 { name: 'Channel', value: channel ? `<#${channel.id}>` : 'Default boost channel', inline: true },
                 { name: 'Created By', value: `<@${interaction.user.id}>`, inline: true }
-            )
-            .setTimestamp();
+            );
 
         await interaction.reply({ embeds: [embed] });
         logger.info(`Boost message added by ${interaction.user.tag} in ${interaction.guild.name}`);
     } catch (error) {
         logger.error('Error adding boost message:', error);
-        await interaction.reply({
-            content: '❌ Failed to add boost message. Please try again.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to add boost message. Please try again.');
     }
 }
 
 async function handleList(interaction) {
-    const db = getDatabase();
-    
     try {
-        const messages = await new Promise((resolve, reject) => {
-            db.all(`
-                SELECT * FROM boost_messages 
-                WHERE guild_id = ? 
-                ORDER BY created_at DESC
-            `, [interaction.guild.id], (err, rows) => {
-                if (err) reject(err);
-                else resolve(rows || []);
-            });
-        });
+        const messages = await dbAll(`
+            SELECT * FROM boost_messages 
+            WHERE guild_id = ? 
+            ORDER BY created_at DESC
+        `, [interaction.guild.id]);
 
         if (messages.length === 0) {
-            return await interaction.reply({
-                content: '📭 No boost messages configured for this server.',
-                ephemeral: true
-            });
+            return await interaction.reply({ content: '📭 No boost messages configured for this server.', ephemeral: true });
         }
 
-        const embed = new EmbedBuilder()
-            .setColor('#0099ff')
-            .setTitle('🚀 Boost Messages')
-            .setDescription(`Total: ${messages.length} boost message(s)`)
-            .setTimestamp();
+        const embed = infoEmbed('🚀 Boost Messages')
+            .setDescription(`Total: ${messages.length} boost message(s)`);
 
-        messages.forEach((msg, index) => {
+        messages.forEach(msg => {
             const channel = msg.channel_id ? `<#${msg.channel_id}>` : 'Default';
             embed.addFields({
                 name: `ID: ${msg.id}`,
@@ -156,70 +117,44 @@ async function handleList(interaction) {
         await interaction.reply({ embeds: [embed] });
     } catch (error) {
         logger.error('Error listing boost messages:', error);
-        await interaction.reply({
-            content: '❌ Failed to list boost messages.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to list boost messages.');
     }
 }
 
 async function handleDelete(interaction) {
     const id = interaction.options.getInteger('id');
-    const db = getDatabase();
-    
-    try {
-        const result = await new Promise((resolve, reject) => {
-            db.run(`
-                DELETE FROM boost_messages 
-                WHERE guild_id = ? AND id = ?
-            `, [interaction.guild.id, id], function(err) {
-                if (err) reject(err);
-                else resolve(this.changes);
-            });
-        });
 
-        if (result === 0) {
-            return await interaction.reply({
-                content: '❌ Boost message not found.',
-                ephemeral: true
-            });
+    try {
+        const result = await dbRun(`
+            DELETE FROM boost_messages 
+            WHERE guild_id = ? AND id = ?
+        `, [interaction.guild.id, id]);
+
+        if (result.changes === 0) {
+            return await replyError(interaction, '❌ Boost message not found.');
         }
 
-        await interaction.reply({
-            content: `✅ Boost message with ID ${id} has been deleted.`
-        });
+        await interaction.reply({ content: `✅ Boost message with ID ${id} has been deleted.` });
         logger.info(`Boost message ${id} deleted by ${interaction.user.tag}`);
     } catch (error) {
         logger.error('Error deleting boost message:', error);
-        await interaction.reply({
-            content: '❌ Failed to delete boost message.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to delete boost message.');
     }
 }
 
 async function handleTest(interaction) {
     const testUser = interaction.options.getUser('user') || interaction.user;
-    const db = getDatabase();
-    
+
     try {
-        const messages = await new Promise((resolve, reject) => {
-            db.all(`
-                SELECT * FROM boost_messages 
-                WHERE guild_id = ? 
-                ORDER BY RANDOM() 
-                LIMIT 1
-            `, [interaction.guild.id], (err, rows) => {
-                if (err) reject(err);
-                else resolve(rows || []);
-            });
-        });
+        const messages = await dbAll(`
+            SELECT * FROM boost_messages 
+            WHERE guild_id = ? 
+            ORDER BY RANDOM() 
+            LIMIT 1
+        `, [interaction.guild.id]);
 
         if (messages.length === 0) {
-            return await interaction.reply({
-                content: '❌ No boost messages configured to test.',
-                ephemeral: true
-            });
+            return await replyError(interaction, '❌ No boost messages configured to test.');
         }
 
         const message = messages[0];
@@ -242,9 +177,6 @@ async function handleTest(interaction) {
         await interaction.reply({ embeds: [embed] });
     } catch (error) {
         logger.error('Error testing boost message:', error);
-        await interaction.reply({
-            content: '❌ Failed to test boost message.',
-            ephemeral: true
-        });
+        await replyError(interaction, '❌ Failed to test boost message.');
     }
 }
