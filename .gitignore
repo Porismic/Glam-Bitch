@@ -1,3 +1,10 @@
+# Bot runtime files
+bot.db
+bot.log
+error.log
+logs/
+node_modules/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

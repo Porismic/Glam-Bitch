@@ -1,5 +1,6 @@
 const { SlashCommandBuilder, EmbedBuilder, ButtonBuilder, ButtonStyle, ActionRowBuilder } = require('discord.js');
 const { getDatabase } = require('../database/init');
+const { isStaff } = require('../utils/permissions');
 const logger = require('../utils/logger');
 
 module.exports = {
@@ -340,6 +341,13 @@ async function handleAdopt(interaction) {
 }
 
 async function handleMakeParent(interaction) {
+    if (!await isStaff(interaction.member)) {
+        return await interaction.reply({
+            content: '❌ You need to be a staff member to use this command.',
+            ephemeral: true
+        });
+    }
+
     const child = interaction.options.getUser('child');
     const parent = interaction.options.getUser('parent');
     const db = getDatabase();

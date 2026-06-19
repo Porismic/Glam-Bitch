@@ -98,10 +98,17 @@ async function getServerConfig(guildId) {
  * @param {object} updates - Configuration updates
  * @returns {Promise<boolean>} - Success status
  */
+const VALID_CONFIG_FIELDS = new Set([
+    'prefix', 'modlog_channel_id', 'welcome_channel_id', 'welcome_message',
+    'welcome_mention_role', 'ping_on_join', 'ping_duration', 'invite_tracking',
+    'invite_tracking_channel_id', 'birthday_channel_id', 'birthday_message',
+    'boost_channel_id', 'boost_message'
+]);
+
 async function updateServerConfig(guildId, updates) {
     try {
-        const fields = Object.keys(updates);
-        const values = Object.values(updates);
+        const fields = Object.keys(updates).filter(f => VALID_CONFIG_FIELDS.has(f));
+        const values = fields.map(f => updates[f]);
         
         if (fields.length === 0) return false;
         
@@ -320,7 +327,13 @@ async function getDatabaseStats() {
             'role_edit_logs'
         ];
         
+        const VALID_TABLES = new Set([
+            'server_config', 'staff_roles', 'autoresponders',
+            'mod_logs', 'invite_tracking', 'welcome_tracking', 'role_edit_logs'
+        ]);
+
         for (const table of tables) {
+            if (!VALID_TABLES.has(table)) continue;
             const result = await query(`SELECT COUNT(*) as count FROM ${table}`);
             stats[table] = result.count;
         }
