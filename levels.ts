@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, CommandInteraction, EmbedBuilder, User } from "discord.js";
 import { SlashCommand } from "../types";
 import { storage } from "../../server/storage";
+import { logger } from "../utils/logger";
 
 function calculateLevel(experience: number): number {
   // Formula: level = floor(sqrt(experience / 100))
@@ -72,7 +73,7 @@ const levelCommand: SlashCommand = {
 
       await interaction.reply({ embeds: [embed] });
     } catch (error) {
-      console.error("Error fetching user level:", error);
+      logger.error("Error fetching user level:", error);
       await interaction.reply({ content: "An error occurred while fetching level data.", ephemeral: true });
     }
   }
@@ -132,7 +133,7 @@ const levelLeaderboardCommand: SlashCommand = {
       embed.setDescription(description);
       await interaction.editReply({ embeds: [embed] });
     } catch (error) {
-      console.error("Error fetching level leaderboard:", error);
+      logger.error("Error fetching level leaderboard:", error);
       await interaction.editReply("An error occurred while fetching the leaderboard.");
     }
   }

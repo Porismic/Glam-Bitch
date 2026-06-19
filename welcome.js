@@ -102,10 +102,12 @@ module.exports = {
             }
         } catch (error) {
             logger.error('Error in welcome command:', error);
-            await interaction.reply({ 
-                content: '❌ An error occurred while managing the welcome system.', 
-                ephemeral: true 
-            });
+            const errorMsg = '❌ An error occurred while managing the welcome system.';
+            if (interaction.replied || interaction.deferred) {
+                await interaction.followUp({ content: errorMsg, ephemeral: true }).catch(() => {});
+            } else {
+                await interaction.reply({ content: errorMsg, ephemeral: true }).catch(() => {});
+            }
         }
     }
 };

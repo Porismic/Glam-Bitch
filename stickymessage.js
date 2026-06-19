@@ -202,8 +202,8 @@ async function handleDelete(interaction) {
                 if (message && message.author.id === interaction.client.user.id) {
                     await message.delete();
                 }
-            } catch (error) {
-                // Message might already be deleted, ignore error
+            } catch (deleteError) {
+                logger.debug('Could not delete old sticky message (may already be deleted):', deleteError.message);
             }
         }
 

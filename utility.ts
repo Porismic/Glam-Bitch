@@ -1,6 +1,7 @@
 import { SlashCommandBuilder, CommandInteraction, EmbedBuilder, GuildMember } from "discord.js";
 import { SlashCommand } from "../types";
 import { storage } from "../../server/storage";
+import { logger } from "../utils/logger";
 
 const userinfoCommand: SlashCommand = {
   data: new SlashCommandBuilder()
@@ -159,6 +160,7 @@ const statsCommand: SlashCommand = {
       });
 
     } catch (error) {
+      logger.error("Error fetching statistics:", error);
       await interaction.reply({ content: "❌ Failed to fetch statistics.", ephemeral: true });
     }
   },
